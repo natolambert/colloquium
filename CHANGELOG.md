@@ -11,6 +11,8 @@ One line per PR for easy copy into GitHub releases.
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-11-29
+
 - Add `<!-- chapter: none -->`: a section-break slide that keeps its look but starts no chapter, so single-statement and closing slides stay out of the slide picker's chapter list, the chapter bar, and `toc` blocks; `chapter_bar` with `slides: section-breaks` skips them too ([#82](https://github.com/natolambert/colloquium/pull/82))
 - Fixed: `<!-- valign: center -->` and `<!-- valign: bottom -->` now move the heading and content on ordinary content and columns slides, where they previously did nothing because the content block filled the slide; a section break with body text is now centered as well. Rows slides and lone captioned figures keep their layout ([#81](https://github.com/natolambert/colloquium/pull/81))
 - Add `image_zoom: true` frontmatter: a click on a slide image enlarges it to fill the window instead of advancing the slide; a click or any key closes it ([#80](https://github.com/natolambert/colloquium/pull/80))
