@@ -11,6 +11,8 @@ One line per PR for easy copy into GitHub releases.
 
 ## [Unreleased]
 
+- Add top-right **Copy slide** (renders the current slide on demand as a 2× PNG and copies it to the clipboard, with download fallback) and optional **PDF** link buttons (configured via `pdf: auto`/path frontmatter or `--colloquium-pdf` in CSS) to the left of the circular Present button when not fullscreen ([#85](https://github.com/natolambert/colloquium/pull/85))
+
 ## [0.3.1] - 2026-11-29
 
 - Add `<!-- chapter: none -->`: a section-break slide that keeps its look but starts no chapter, so single-statement and closing slides stay out of the slide picker's chapter list, the chapter bar, and `toc` blocks; `chapter_bar` with `slides: section-breaks` skips them too ([#82](https://github.com/natolambert/colloquium/pull/82))
