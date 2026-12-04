@@ -174,6 +174,8 @@ window.addEventListener('load', () => {
 });
 </script></body>"""
     html = build_deck(deck_css, output_stem="talk")
+    html = re.sub(r'<link[^>]+href="https://[^"]+"[^>]*>', "", html)
+    html = re.sub(r'<script[^>]+src="https://[^"]+"[^>]*></script>', "", html)
     page.write_text(html.replace("</body>", measure_script), encoding="utf-8")
 
     dom = subprocess.run(
@@ -242,10 +244,16 @@ def test_render_current_slide_png_produces_crisp_styled_image(tmp_path):
     )
     deck = parse_markdown(deck_md)
     html = build_deck(deck, output_stem="demo")
+    # Strip external CDN links/scripts so the browser test never flakes waiting
+    # on network fetches inside Chromium's virtual-time budget.
+    html = re.sub(r'<link[^>]+href="https://[^"]+"[^>]*>', "", html)
+    html = re.sub(r'<script[^>]+src="https://[^"]+"[^>]*></script>', "", html)
 
     capture_script = """
 <script>
 window.addEventListener('load', async () => {
+    // Keep Chromium's virtual-time loop alive until async image decode + toBlob finish.
+    const keepAlive = setInterval(() => {}, 50);
     const pre = document.createElement('pre');
     pre.id = 'png-result';
     try {
@@ -283,8 +291,10 @@ window.addEventListener('load', async () => {
         });
     } catch (err) {
         pre.textContent = JSON.stringify({ ok: false, error: String(err && err.stack || err) });
+    } finally {
+        document.body.appendChild(pre);
+        clearInterval(keepAlive);
     }
-    document.body.appendChild(pre);
 });
 </script></body>"""
     (tmp_path / "demo.html").write_text(html.replace("</body>", capture_script), encoding="utf-8")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html as html_module
 import http.server
 import os
 import re
@@ -17,7 +18,8 @@ _COMMENT_CLOSE_RE = re.compile(r"-->")
 _FENCE_LINE_RE = re.compile(r"^(?:```|~~~)", re.MULTILINE)
 _SECTION_RE = re.compile(r"<section\b[^>]*>(.*?)</section>", re.DOTALL)
 _PARENT_REL_RE = re.compile(
-    r"""(?:(?:src|href|poster|data-plot)\s*=\s*["']|url\(\s*["']?)((?:\.\./)+[^"'\s)]+)""",
+    r"""(?:(?:src|href|poster|data-plot)\s*=\s*|url\(\s*)"""
+    r"""(?:"((?:\.\./)+[^"]+)"|'((?:\.\./)+[^']+)'|((?:\.\./)+[^"'\s)]+))""",
     re.IGNORECASE,
 )
 
@@ -40,7 +42,8 @@ def serve_root_for_html(html_path: str | Path) -> tuple[Path, str]:
         text = ""
 
     for match in _PARENT_REL_RE.finditer(text):
-        raw_ref = unquote(match.group(1).split("?", 1)[0].split("#", 1)[0])
+        raw = html_module.unescape(match.group(1) or match.group(2) or match.group(3))
+        raw_ref = unquote(raw.split("?", 1)[0].split("#", 1)[0])
         depth = 0
         rest = raw_ref
         while rest.startswith("../"):
@@ -319,14 +322,41 @@ def _output_version(output_path: str) -> str:
 
 def _make_request_handler(serve_dir: str, output_path: str, live_reload: bool):
     """Build the request handler: static files, plus the reload hooks when enabled."""
-    try:
-        deck_rel_path = Path(output_path).resolve().relative_to(Path(serve_dir).resolve()).as_posix()
-    except ValueError:
-        deck_rel_path = os.path.basename(output_path)
+    base_dir = Path(serve_dir).resolve()
+    output_file = Path(output_path).resolve()
+    cache = {"sig": None, "root": base_dir, "rel": os.path.basename(output_path)}
+
+    def _current_root_and_rel() -> tuple[Path, str]:
+        try:
+            st = os.stat(output_file)
+            sig = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            sig = None
+        if sig is not None and sig == cache["sig"]:
+            return cache["root"], cache["rel"]
+
+        root, _ = serve_root_for_html(output_file)
+        try:
+            root.relative_to(base_dir)
+            effective_root = base_dir
+        except ValueError:
+            effective_root = root
+
+        try:
+            effective_rel = output_file.relative_to(effective_root).as_posix()
+        except ValueError:
+            effective_rel = output_file.name
+
+        cache["sig"] = sig
+        cache["root"] = effective_root
+        cache["rel"] = effective_rel
+        return effective_root, effective_rel
 
     class PresentationHandler(http.server.SimpleHTTPRequestHandler):
         def __init__(self, *args, **kwargs):
-            super().__init__(*args, directory=serve_dir, **kwargs)
+            effective_root, effective_rel = _current_root_and_rel()
+            self._deck_rel_path = effective_rel
+            super().__init__(*args, directory=str(effective_root), **kwargs)
 
         def log_message(self, format, *args):
             pass
@@ -339,13 +369,40 @@ def _make_request_handler(serve_dir: str, output_path: str, live_reload: bool):
             self.end_headers()
             self.wfile.write(body)
 
+        def _send_redirect(self, location: str):
+            self.send_response(302)
+            self.send_header("Location", location)
+            self.send_header("Content-Length", "0")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+
         def do_GET(self):
-            if not live_reload:
-                return super().do_GET()
-            path = unquote(self.path.split("?", 1)[0].split("#", 1)[0])
-            if path == _VERSION_PATH:
+            raw_without_frag = self.path.split("#", 1)[0]
+            raw_path, _, query = raw_without_frag.partition("?")
+            path = unquote(raw_path)
+
+            if live_reload and path == _VERSION_PATH:
                 return self._send_bytes(_output_version(output_path).encode("ascii"), "text/plain")
-            if path.lstrip("/") == deck_rel_path:
+
+            # If a live rebuild widened or narrowed the serve root (e.g. a
+            # deck added its first `../common/...` asset), redirect the old
+            # deck URL to the updated relative path so relative URLs resolve.
+            req_rel = path.lstrip("/")
+            if (
+                req_rel
+                and req_rel != self._deck_rel_path
+                and (
+                    self._deck_rel_path.endswith("/" + req_rel)
+                    or req_rel.endswith("/" + self._deck_rel_path)
+                )
+                and not (Path(self.directory) / req_rel).is_file()
+            ):
+                target = "/" + quote(self._deck_rel_path, safe="/")
+                if query:
+                    target += "?" + query
+                return self._send_redirect(target)
+
+            if live_reload and req_rel == self._deck_rel_path:
                 try:
                     html = Path(output_path).read_bytes()
                 except OSError:
