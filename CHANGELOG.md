@@ -12,6 +12,7 @@ One line per PR for easy copy into GitHub releases.
 ## [Unreleased]
 
 - Support parent-relative shared assets (e.g. `../common/...`, `../../common/...`) in `colloquium serve`, `export`, `capture`, and `share-image` by serving from the shallowest ancestor directory needed for existing `../` references ([#86](https://github.com/natolambert/colloquium/pull/86))
+- Add top-right **Copy slide** (renders the current slide on demand as a 2× PNG and copies it to the clipboard, with download fallback) and optional **PDF** link buttons (configured via `pdf: auto`/path frontmatter or `--colloquium-pdf` in CSS) to the left of the circular Present button when not fullscreen ([#85](https://github.com/natolambert/colloquium/pull/85))
 
 ## [0.3.1] - 2026-11-29
 

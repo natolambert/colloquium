@@ -14,6 +14,9 @@ class ColloquiumPresentation {
         this.slideNumberBuffer = '';
         this.slideNumberTimer = null;
         this.slideNumberCommitDelay = 700;
+        this._copyingSlidePng = false;
+        this._assetDataUrlCache = new Map();
+        this._stylesheetCache = new Map();
 
         if (this._isEmbedded()) {
             document.body.classList.add('colloquium-embedded');
@@ -54,6 +57,8 @@ class ColloquiumPresentation {
         this._createPicker();
         this._bindFooter();
         this._bindPickerTrigger();
+        this._bindPdfLink();
+        this._bindCopySlide();
         this._bindPresent();
         this._bindKeyboard();
         this._bindIframes();
@@ -513,6 +518,80 @@ class ColloquiumPresentation {
         });
     }
 
+    _bindPdfLink() {
+        const controls = document.querySelector('.colloquium-controls');
+        if (!controls) return;
+
+        // Allow CSS custom property `--colloquium-pdf` to configure or override
+        // the PDF button href (e.g. `--colloquium-pdf: "talk.pdf"`, `url("talk.pdf")`,
+        // `auto`, or `none`).
+        const rawCss = getComputedStyle(document.documentElement)
+            .getPropertyValue('--colloquium-pdf');
+        const parsed = this._parseCssUrlValue(rawCss);
+        let link = controls.querySelector('.colloquium-pdf');
+
+        if (parsed) {
+            const lower = parsed.toLowerCase();
+            if (lower === 'none' || lower === 'false') {
+                if (link) link.remove();
+                return;
+            }
+            const href = (lower === 'auto' || lower === 'true')
+                ? this._defaultPdfHref(controls)
+                : parsed;
+            if (!link) {
+                link = document.createElement('a');
+                link.className = 'colloquium-control colloquium-pdf';
+                link.target = '_blank';
+                link.rel = 'noopener';
+                link.title = 'Open deck PDF';
+                link.textContent = 'PDF';
+                const present = controls.querySelector('.colloquium-present');
+                controls.insertBefore(link, present || null);
+            }
+            link.setAttribute('href', href);
+        }
+
+        if (link) {
+            link.addEventListener('click', (e) => {
+                e.stopPropagation();
+            });
+        }
+    }
+
+    _parseCssUrlValue(raw) {
+        if (!raw) return '';
+        let val = raw.trim();
+        if (!val) return '';
+        const urlMatch = val.match(/^url\(\s*(.*)\s*\)$/i);
+        if (urlMatch) {
+            val = urlMatch[1].trim();
+        }
+        if (
+            (val.startsWith('"') && val.endsWith('"')) ||
+            (val.startsWith("'") && val.endsWith("'"))
+        ) {
+            val = val.slice(1, -1).trim();
+        }
+        return val;
+    }
+
+    _defaultPdfHref(controls) {
+        const fromAttr = controls && controls.getAttribute('data-pdf-default');
+        if (fromAttr) return fromAttr;
+        const name = (location.pathname.split('/').pop() || '').replace(/\.html?$/i, '');
+        return (name || 'deck') + '.pdf';
+    }
+
+    _bindCopySlide() {
+        this.copySlideBtn = document.querySelector('.colloquium-copy-slide');
+        if (!this.copySlideBtn) return;
+        this.copySlideBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            this._copyCurrentSlidePng();
+        });
+    }
+
     _bindPresent() {
         const btn = document.querySelector('.colloquium-present');
         if (btn) {
@@ -681,7 +760,7 @@ class ColloquiumPresentation {
             }
 
             // Ignore clicks on links, interactive elements, footer, and picker
-            if (e.target.closest('a, button, input, textarea, select, .colloquium-footer, .colloquium-picker-overlay, .colloquium-present, .colloquium-picker-trigger')) return;
+            if (e.target.closest('a, button, input, textarea, select, .colloquium-footer, .colloquium-picker-overlay, .colloquium-controls, .colloquium-present, .colloquium-picker-trigger')) return;
 
             // Don't navigate if the user is highlighting/copying text. A drag
             // (pointer moved between down and up) or a live text selection both
@@ -870,6 +949,467 @@ class ColloquiumPresentation {
         } else {
             document.documentElement.requestFullscreen().catch(() => {});
         }
+    }
+
+    // --- Copy slide as PNG (on-demand client-side render) ---
+
+    _slidePngFilename() {
+        const controls = document.querySelector('.colloquium-controls');
+        const defaultPdf = controls && controls.getAttribute('data-pdf-default');
+        const stem = defaultPdf
+            ? defaultPdf.replace(/\.pdf$/i, '')
+            : ((location.pathname.split('/').pop() || '').replace(/\.html?$/i, '') || 'slide');
+        return `${stem}-slide-${this.currentIndex + 1}.png`;
+    }
+
+    _downloadBlob(blob, filename) {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    async _copyCurrentSlidePng() {
+        if (this._copyingSlidePng) return;
+        this._copyingSlidePng = true;
+        const btn = this.copySlideBtn;
+        if (btn) btn.setAttribute('aria-busy', 'true');
+
+        let renderError = null;
+        const blobPromise = this._renderCurrentSlidePng().catch((err) => {
+            renderError = err;
+            throw err;
+        });
+
+        try {
+            const canWriteImage = Boolean(
+                navigator.clipboard &&
+                typeof navigator.clipboard.write === 'function' &&
+                typeof ClipboardItem !== 'undefined'
+            );
+            if (canWriteImage) {
+                // Pass the Promise directly to ClipboardItem synchronously inside
+                // the click handler so Safari preserves the user-gesture token.
+                try {
+                    await navigator.clipboard.write([
+                        new ClipboardItem({ 'image/png': blobPromise })
+                    ]);
+                    this._showToast('Copied slide PNG');
+                    return;
+                } catch (_) {
+                    if (renderError) throw renderError;
+                    const blob = await blobPromise;
+                    try {
+                        await navigator.clipboard.write([
+                            new ClipboardItem({ 'image/png': blob })
+                        ]);
+                        this._showToast('Copied slide PNG');
+                        return;
+                    } catch (_) {
+                        const filename = this._slidePngFilename();
+                        this._downloadBlob(blob, filename);
+                        this._showToast('Downloaded ' + filename);
+                        return;
+                    }
+                }
+            }
+            const blob = await blobPromise;
+            const filename = this._slidePngFilename();
+            this._downloadBlob(blob, filename);
+            this._showToast('Downloaded ' + filename);
+        } catch (err) {
+            console.error('Colloquium: failed to copy slide PNG', err);
+            const hint = location.protocol === 'file:'
+                ? ' — local images require http(s)'
+                : '';
+            this._showToast('Could not copy slide PNG' + hint);
+        } finally {
+            this._copyingSlidePng = false;
+            if (btn) btn.removeAttribute('aria-busy');
+        }
+    }
+
+    async _renderCurrentSlidePng(scale = 2) {
+        const slide = this.slides[this.currentIndex];
+        if (!slide) throw new Error('No active slide');
+
+        if (document.fonts && document.fonts.ready) {
+            try {
+                await document.fonts.ready;
+            } catch (_) {}
+        }
+
+        const clone = slide.cloneNode(true);
+        clone.classList.add('active');
+        clone.querySelectorAll('.colloquium-overflow-warn').forEach(el => el.remove());
+
+        // Inline <img> sources BEFORE replacing <canvas> elements so the
+        // original and cloned <img> lists stay 1:1 aligned.
+        const origImgs = Array.from(slide.querySelectorAll('img'));
+        const cloneImgs = Array.from(clone.querySelectorAll('img'));
+        await Promise.all(origImgs.map(async (origImg, idx) => {
+            const cloneImg = cloneImgs[idx];
+            if (!cloneImg) return;
+            if (origImg.classList.contains('colloquium-chart-print')) return;
+            const src = origImg.currentSrc || origImg.getAttribute('src') || '';
+            if (!src || src.startsWith('data:')) return;
+            const dataUrl = await this._imageToDataUrl(src, origImg);
+            if (dataUrl) {
+                cloneImg.setAttribute('src', dataUrl);
+                cloneImg.removeAttribute('srcset');
+            }
+        }));
+
+        // Inline any <image> inside inline <svg>
+        const svgImages = Array.from(clone.querySelectorAll('svg image'));
+        await Promise.all(svgImages.map(async (svgImg) => {
+            const href = svgImg.getAttribute('href') ||
+                svgImg.getAttributeNS('http://www.w3.org/1999/xlink', 'href') || '';
+            if (!href || href.startsWith('data:')) return;
+            const dataUrl = await this._imageToDataUrl(href, null);
+            if (dataUrl) {
+                svgImg.setAttribute('href', dataUrl);
+                if (svgImg.hasAttributeNS('http://www.w3.org/1999/xlink', 'href')) {
+                    svgImg.setAttributeNS('http://www.w3.org/1999/xlink', 'href', dataUrl);
+                }
+            }
+        }));
+
+        // Replace live <canvas> elements (e.g. Chart.js) with PNG snapshots
+        const origCanvases = Array.from(slide.querySelectorAll('canvas'));
+        const cloneCanvases = Array.from(clone.querySelectorAll('canvas'));
+        origCanvases.forEach((origCanvas, idx) => {
+            const cloneCanvas = cloneCanvases[idx];
+            if (!cloneCanvas) return;
+            try {
+                const img = document.createElement('img');
+                img.src = origCanvas.toDataURL('image/png');
+                img.className = cloneCanvas.className;
+                img.style.cssText = cloneCanvas.style.cssText;
+                if (!img.style.width && origCanvas.offsetWidth) {
+                    img.style.width = origCanvas.offsetWidth + 'px';
+                }
+                if (!img.style.height && origCanvas.offsetHeight) {
+                    img.style.height = origCanvas.offsetHeight + 'px';
+                }
+                cloneCanvas.replaceWith(img);
+            } catch (_) {}
+        });
+
+        // Inline non-data url(...) references in inline styles
+        const styledEls = [clone, ...clone.querySelectorAll('[style*="url("]')];
+        await Promise.all(styledEls.map(async (el) => {
+            const styleAttr = el.getAttribute('style');
+            if (!styleAttr || !styleAttr.includes('url(')) return;
+            const inlined = await this._inlineCssUrls(styleAttr, document.baseURI);
+            el.setAttribute('style', inlined);
+        }));
+
+        const cssText = await this._collectSlideExportCss(clone);
+
+        const xhtmlNs = 'http://www.w3.org/1999/xhtml';
+        const htmlEl = document.createElementNS(xhtmlNs, 'html');
+        const bodyEl = document.createElementNS(xhtmlNs, 'body');
+        bodyEl.className = document.body.className
+            .replace(/\bcolloquium-capture\b/g, '')
+            .trim();
+        const deckEl = document.createElementNS(xhtmlNs, 'div');
+        deckEl.className = 'colloquium-deck';
+        deckEl.appendChild(clone);
+        bodyEl.appendChild(deckEl);
+        htmlEl.appendChild(bodyEl);
+
+        const xhtml = new XMLSerializer().serializeToString(htmlEl);
+        const safeCss = cssText.replace(/\]\]>/g, ']]]]><![CDATA[>');
+        const svg =
+            `<svg xmlns="http://www.w3.org/2000/svg" width="${this.width}" height="${this.height}" viewBox="0 0 ${this.width} ${this.height}">` +
+            `<style><![CDATA[${safeCss}]]></style>` +
+            `<foreignObject x="0" y="0" width="${this.width}" height="${this.height}">${xhtml}</foreignObject>` +
+            `</svg>`;
+
+        const svgUrl = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+        const img = await this._loadImage(svgUrl);
+
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(this.width * scale);
+        canvas.height = Math.round(this.height * scale);
+        const ctx = canvas.getContext('2d');
+        ctx.scale(scale, scale);
+        ctx.drawImage(img, 0, 0, this.width, this.height);
+
+        // Safari/WebKit sometimes paints embedded data-URI fonts and images
+        // inside <foreignObject> asynchronously after the first drawImage.
+        const isWebKit = /^((?!chrome|android).)*safari/i.test(navigator.userAgent);
+        if (isWebKit) {
+            await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+            ctx.clearRect(0, 0, this.width, this.height);
+            ctx.drawImage(img, 0, 0, this.width, this.height);
+        }
+
+        return await new Promise((resolve, reject) => {
+            canvas.toBlob((blob) => {
+                if (blob) resolve(blob);
+                else reject(new Error('Canvas toBlob returned null'));
+            }, 'image/png');
+        });
+    }
+
+    _loadImage(src) {
+        return new Promise((resolve, reject) => {
+            const img = new Image();
+            img.onload = () => {
+                if (typeof img.decode === 'function') {
+                    img.decode().then(() => resolve(img), () => resolve(img));
+                } else {
+                    resolve(img);
+                }
+            };
+            img.onerror = () => reject(new Error('Failed to load rendered slide SVG'));
+            img.src = src;
+        });
+    }
+
+    _blobToDataUrl(blob) {
+        return new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result);
+            reader.onerror = () => reject(reader.error || new Error('FileReader failed'));
+            reader.readAsDataURL(blob);
+        });
+    }
+
+    async _fetchAsDataUrl(resolvedUrl) {
+        if (this._assetDataUrlCache.has(resolvedUrl)) {
+            return this._assetDataUrlCache.get(resolvedUrl);
+        }
+        const promise = (async () => {
+            const res = await fetch(resolvedUrl);
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            const blob = await res.blob();
+            return await this._blobToDataUrl(blob);
+        })();
+        this._assetDataUrlCache.set(resolvedUrl, promise);
+        try {
+            return await promise;
+        } catch (err) {
+            this._assetDataUrlCache.delete(resolvedUrl);
+            throw err;
+        }
+    }
+
+    async _imageToDataUrl(url, origImg) {
+        if (!url || url.startsWith('data:')) return url;
+        let resolved;
+        try {
+            resolved = new URL(url, document.baseURI).href;
+        } catch (_) {
+            return null;
+        }
+        try {
+            return await this._fetchAsDataUrl(resolved);
+        } catch (fetchErr) {
+            if (origImg && origImg.complete && origImg.naturalWidth > 0) {
+                try {
+                    const c = document.createElement('canvas');
+                    c.width = origImg.naturalWidth;
+                    c.height = origImg.naturalHeight;
+                    c.getContext('2d').drawImage(origImg, 0, 0);
+                    const dataUrl = c.toDataURL('image/png');
+                    this._assetDataUrlCache.set(resolved, Promise.resolve(dataUrl));
+                    return dataUrl;
+                } catch (_) {}
+            }
+            if (resolved.startsWith('file:')) {
+                throw fetchErr;
+            }
+            console.warn('Colloquium: skipping cross-origin image during PNG copy:', resolved);
+            return null;
+        }
+    }
+
+    async _collectSlideExportCss(clone) {
+        const parts = [];
+        const hasMath = Boolean(clone.querySelector('.katex'));
+        const hasCode = Boolean(clone.querySelector('.hljs, pre code'));
+
+        // Codepoints present on the slide so Google Fonts subsets not used on
+        // this slide (e.g. Cyrillic/Vietnamese) are skipped.
+        const codePoints = new Set();
+        const text = clone.textContent || '';
+        for (const ch of text) {
+            codePoints.add(ch.codePointAt(0));
+        }
+
+        // 1. External stylesheets (Google Fonts, KaTeX, highlight.js)
+        const links = Array.from(document.head.querySelectorAll('link[rel="stylesheet"][href]'));
+        const externalCss = await Promise.all(links.map(async (link) => {
+            const href = link.href;
+            if (!href) return '';
+            if (/katex/i.test(href) && !hasMath) return '';
+            if (/highlightjs|hljs/i.test(href) && !hasCode) return '';
+            try {
+                let css = await this._fetchStylesheetText(href);
+                css = this._filterFontFacesByCodePoints(css, codePoints);
+                css = this._preferWoff2FontSources(css);
+                return await this._inlineCssUrls(css, href);
+            } catch (_) {
+                return '';
+            }
+        }));
+        externalCss.forEach(c => { if (c) parts.push(c); });
+
+        // 2. Inline <style> blocks (theme CSS, font overrides, custom CSS)
+        const styles = Array.from(document.head.querySelectorAll('style'));
+        const inlineCss = await Promise.all(styles.map(async (styleEl) => {
+            const raw = styleEl.textContent || '';
+            if (!raw.trim()) return '';
+            if (!raw.includes('url(')) return raw;
+            return await this._inlineCssUrls(raw, document.baseURI);
+        }));
+        inlineCss.forEach(c => { if (c) parts.push(c); });
+
+        // 3. Export layout overrides so the cloned slide renders unscaled at 1280x720
+        parts.push(`
+html, body {
+    margin: 0 !important;
+    padding: 0 !important;
+    width: ${this.width}px !important;
+    height: ${this.height}px !important;
+    overflow: hidden !important;
+    background: transparent !important;
+}
+.colloquium-deck {
+    position: relative !important;
+    top: 0 !important;
+    left: 0 !important;
+    transform: none !important;
+    width: ${this.width}px !important;
+    height: ${this.height}px !important;
+    overflow: hidden !important;
+}
+.colloquium-iframe {
+    display: none !important;
+}
+.colloquium-iframe-print-snapshot {
+    display: block !important;
+    width: 100%;
+    height: auto;
+    border: 1px solid var(--colloquium-border);
+    border-radius: 6px;
+}
+.colloquium-iframe-print-snapshot + .colloquium-iframe-print-fallback {
+    display: none !important;
+}
+.colloquium-iframe-print-fallback {
+    display: flex !important;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    width: 100%;
+    padding: 1em 1.25em;
+    border: 2px solid var(--colloquium-border);
+    border-left: 8px solid var(--colloquium-accent);
+    border-radius: 10px;
+    background: var(--colloquium-bg);
+    text-align: left;
+}
+`);
+        return parts.join('\n');
+    }
+
+    async _fetchStylesheetText(href) {
+        if (this._stylesheetCache.has(href)) {
+            return this._stylesheetCache.get(href);
+        }
+        const promise = fetch(href).then((res) => {
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            return res.text();
+        });
+        this._stylesheetCache.set(href, promise);
+        try {
+            return await promise;
+        } catch (err) {
+            this._stylesheetCache.delete(href);
+            throw err;
+        }
+    }
+
+    _filterFontFacesByCodePoints(css, codePoints) {
+        if (!codePoints.size || !css.includes('unicode-range')) return css;
+        return css.replace(/@font-face\s*\{[^}]*\}/gi, (block) => {
+            const match = block.match(/unicode-range\s*:\s*([^;]+);?/i);
+            if (!match) return block;
+            return this._unicodeRangeMatches(match[1], codePoints) ? block : '';
+        });
+    }
+
+    _unicodeRangeMatches(rangeStr, codePoints) {
+        const ranges = rangeStr.split(',');
+        for (const raw of ranges) {
+            const token = raw.trim().toUpperCase();
+            if (!token.startsWith('U+')) continue;
+            const body = token.slice(2);
+            let start, end;
+            if (body.includes('-')) {
+                const [a, b] = body.split('-');
+                start = parseInt(a, 16);
+                end = parseInt(b, 16);
+            } else if (body.includes('?')) {
+                start = parseInt(body.replace(/\?/g, '0'), 16);
+                end = parseInt(body.replace(/\?/g, 'F'), 16);
+            } else {
+                start = end = parseInt(body, 16);
+            }
+            if (Number.isNaN(start) || Number.isNaN(end)) continue;
+            for (const cp of codePoints) {
+                if (cp >= start && cp <= end) return true;
+            }
+        }
+        return false;
+    }
+
+    _preferWoff2FontSources(css) {
+        // When an @font-face src lists woff2 alongside woff/ttf fallbacks
+        // (e.g. KaTeX), keep only the woff2 source to avoid triple-fetching.
+        return css.replace(/src\s*:\s*([^;{}]+);/gi, (full, value) => {
+            if (!/woff2/i.test(value)) return full;
+            const woff2 = value.match(/url\([^)]+\)\s*format\(\s*["']?woff2["']?\s*\)/i);
+            return woff2 ? `src: ${woff2[0]};` : full;
+        });
+    }
+
+    async _inlineCssUrls(css, baseUrl) {
+        const urlRe = /url\(\s*(?:"([^"]+)"|'([^']+)'|([^)"'\s]+))\s*\)/g;
+        const matches = [];
+        let m;
+        while ((m = urlRe.exec(css)) !== null) {
+            const rawUrl = m[1] || m[2] || m[3] || '';
+            if (!rawUrl || rawUrl.startsWith('data:') || rawUrl.startsWith('#')) continue;
+            matches.push({ full: m[0], rawUrl });
+        }
+        if (matches.length === 0) return css;
+
+        const uniqueUrls = Array.from(new Set(matches.map(item => item.rawUrl)));
+        const resolvedMap = new Map();
+        await Promise.all(uniqueUrls.map(async (rawUrl) => {
+            try {
+                const resolved = new URL(rawUrl, baseUrl).href;
+                const dataUrl = await this._fetchAsDataUrl(resolved);
+                resolvedMap.set(rawUrl, dataUrl);
+            } catch (_) {
+                // Keep original URL if fetch fails
+            }
+        }));
+
+        return css.replace(urlRe, (full, d, s, u) => {
+            const rawUrl = d || s || u || '';
+            const dataUrl = resolvedMap.get(rawUrl);
+            return dataUrl ? `url("${dataUrl}")` : full;
+        });
     }
 
     // --- Copy slide as markdown ---

@@ -117,6 +117,7 @@ custom_css: ".slide h2 { color: red; }"   # inline CSS overrides, or a .css file
 | `custom_css` | `""` | Additional CSS injected into the page: inline CSS, or the path of a `.css` file next to the deck (see [Custom CSS from a file](#custom-css-from-a-file)) |
 | `url` | `""` | Canonical URL of the published deck; adds `og:url` and a canonical link, and resolves a relative `share_image` |
 | `share_image` | `false` | Share (Open Graph) image: `auto` for `<deck>-share.png` next to the HTML (see [Share images](#share-images)), or a path or URL |
+| `pdf` | `false` | PDF link button in the top-right controls (when not fullscreen): `auto` for `<deck>.pdf` next to the HTML, or a path or URL (can also be set via CSS `--colloquium-pdf`) |
 | `pptx` | — | PPTX template export settings; see [PPTX Export](#pptx-export-experimental) |
 | `chapters` | `true` | Group slides into [chapters](#chapters); `false` keeps a flat picker |
 | `chapter_bar` | `false` | Show the [chapter bar](#chapter-bar): `true`, `bars`, or a mapping of `labels`, `slides`, `progress` |
@@ -809,6 +810,8 @@ A **References** slide is automatically appended with only the cited works.
 | Escape | Cancel typed number / close picker / exit fullscreen (while fullscreen, the browser always exits fullscreen on Esc — that part can't be deferred) |
 
 Click the slide counter to open the slide picker (grouped by [chapter](#chapters) when the deck has any). Click left 1/3 of screen to go back, right 2/3 to go forward.
+
+Hovering the deck outside fullscreen reveals the top-right controls: **Copy slide** (renders the current slide to a 2× PNG on demand and copies it to the clipboard, falling back to a PNG download if clipboard access is unavailable), an optional **PDF** link (enabled with `pdf: auto` / `pdf: path/to/deck.pdf` in frontmatter or `--colloquium-pdf: "deck.pdf"` / `--colloquium-pdf: auto` in CSS), and the circular **Present** button.
 
 ## PPTX Export (Experimental)
 

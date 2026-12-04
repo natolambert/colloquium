@@ -1577,14 +1577,51 @@ body.colloquium-embedded .colloquium-picker-trigger {
     display: none !important;
 }
 
-/* ===== Present Button ===== */
-.colloquium-present {
+/* ===== Top-Right Controls (Copy Slide, PDF, Present) ===== */
+.colloquium-controls {
     position: fixed;
-    top: 16px;
-    right: 16px;
+    top: max(16px, env(safe-area-inset-top));
+    right: max(16px, env(safe-area-inset-right));
     z-index: 150;
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+}
+
+.colloquium-control {
+    height: 28px;
+    padding: 0 11px;
+    border: none;
+    border-radius: 7px;
+    background: var(--colloquium-accent);
+    color: #fff;
+    font-family: var(--colloquium-font-body);
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    line-height: 1;
+    text-decoration: none;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    white-space: nowrap;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    opacity: 0;
+    transition: opacity 0.3s;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.2);
+}
+
+.colloquium-control[aria-busy="true"] {
+    cursor: progress;
+}
+
+.colloquium-present {
     width: 40px;
     height: 40px;
+    flex: 0 0 auto;
     border: none;
     border-radius: 50%;
     background: var(--colloquium-accent);
@@ -1594,25 +1631,41 @@ body.colloquium-embedded .colloquium-picker-trigger {
     display: flex;
     align-items: center;
     justify-content: center;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-tap-highlight-color: transparent;
     opacity: 0;
     transition: opacity 0.3s;
     box-shadow: 0 2px 8px rgba(0,0,0,0.2);
 }
 
-body:hover .colloquium-present {
+body:hover .colloquium-present,
+body:hover .colloquium-control,
+.colloquium-controls:focus-within .colloquium-present,
+.colloquium-controls:focus-within .colloquium-control {
     opacity: 0.7;
 }
 
-.colloquium-present:hover {
+.colloquium-present:hover,
+.colloquium-control:hover,
+.colloquium-present:focus-visible,
+.colloquium-control:focus-visible {
     opacity: 1 !important;
 }
 
 /* Hide when already fullscreen */
+:fullscreen .colloquium-controls,
 :fullscreen .colloquium-present {
     display: none;
 }
 
+:-webkit-full-screen .colloquium-controls,
+:-webkit-full-screen .colloquium-present {
+    display: none;
+}
+
 @media (hover: none) and (pointer: coarse) {
+    .colloquium-controls,
     .colloquium-present {
         display: none !important;
     }
@@ -2122,6 +2175,7 @@ body:hover .colloquium-present {
 
     .colloquium-progress,
     .colloquium-picker-overlay,
+    .colloquium-controls,
     .colloquium-present,
     .colloquium-picker-trigger,
     .colloquium-overflow-warn,
@@ -2252,6 +2306,7 @@ body:hover .colloquium-present {
 }
 
 /* ===== Capture mode — hide UI chrome for headless screenshots ===== */
+.colloquium-capture .colloquium-controls,
 .colloquium-capture .colloquium-present,
 .colloquium-capture .colloquium-progress,
 .colloquium-capture .colloquium-overflow-warn,
