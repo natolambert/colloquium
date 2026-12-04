@@ -24,6 +24,7 @@ from colloquium.serve import (
     _read_stable_source_snapshot,
     _render_matches_deck_structure,
     _source_text_is_stable_for_rebuild,
+    serve_root_for_html,
     PortUnavailableError,
 )
 from colloquium.parse import parse_markdown
@@ -243,6 +244,38 @@ class TestServeLiveReload:
             assert html == deck.read_text(encoding="utf-8")
             with pytest.raises(Exception):
                 urlopen(base + _VERSION_PATH)
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+    def test_parent_relative_assets_serve_from_ancestor_with_live_reload(self, tmp_path):
+        shared = tmp_path / "common" / "logo.svg"
+        shared.parent.mkdir(parents=True)
+        shared.write_text("<svg/>", encoding="utf-8")
+
+        deck_dir = tmp_path / "2026" / "talk"
+        deck_dir.mkdir(parents=True)
+        deck = deck_dir / "talk.html"
+        deck.write_text(
+            '<html><body><img src="../../common/logo.svg">'
+            '<img src="../../../../does-not-exist.png"></body></html>',
+            encoding="utf-8",
+        )
+
+        serve_root, rel_posix = serve_root_for_html(deck)
+        # Ignores non-existent ../../../../ ref and climbs only 2 levels for existing logo.svg
+        assert serve_root == tmp_path.resolve()
+        assert rel_posix == "2026/talk/talk.html"
+
+        handler = _make_request_handler(str(serve_root), str(deck), live_reload=True)
+        httpd = _create_http_server(0, handler)
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        base = f"http://127.0.0.1:{httpd.server_address[1]}"
+        try:
+            html = urlopen(f"{base}/{rel_posix}").read().decode("utf-8")
+            assert _LIVE_RELOAD_SCRIPT in html
+            assert urlopen(f"{base}/common/logo.svg").read().decode("utf-8") == "<svg/>"
         finally:
             httpd.shutdown()
             httpd.server_close()

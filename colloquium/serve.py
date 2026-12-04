@@ -9,13 +9,59 @@ import socketserver
 import threading
 import time
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 
 
 _COMMENT_OPEN_RE = re.compile(r"<!--")
 _COMMENT_CLOSE_RE = re.compile(r"-->")
 _FENCE_LINE_RE = re.compile(r"^(?:```|~~~)", re.MULTILINE)
 _SECTION_RE = re.compile(r"<section\b[^>]*>(.*?)</section>", re.DOTALL)
+_PARENT_REL_RE = re.compile(
+    r"""(?:(?:src|href|poster|data-plot)\s*=\s*["']|url\(\s*["']?)((?:\.\./)+[^"'\s)]+)""",
+    re.IGNORECASE,
+)
+
+
+def serve_root_for_html(html_path: str | Path) -> tuple[Path, str]:
+    """Return ``(serve_root, relative_posix_path)`` for serving an HTML deck.
+
+    Decks that reference only sibling/child assets serve from their own
+    directory (``relative_posix_path == html_file.name``). When a deck
+    references existing parent-relative assets (such as ``../common/...`` or
+    ``../../common/...``), climb just enough parent directories so the HTTP
+    server can resolve them without 404s.
+    """
+    html_file = Path(html_path).resolve()
+    deck_dir = html_file.parent
+    max_up = 0
+    try:
+        text = html_file.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        text = ""
+
+    for match in _PARENT_REL_RE.finditer(text):
+        raw_ref = unquote(match.group(1).split("?", 1)[0].split("#", 1)[0])
+        depth = 0
+        rest = raw_ref
+        while rest.startswith("../"):
+            depth += 1
+            rest = rest[3:]
+        if depth <= max_up or depth > 6:
+            continue
+        try:
+            if (deck_dir / raw_ref).exists():
+                max_up = depth
+        except OSError:
+            continue
+
+    serve_root = deck_dir
+    for _ in range(max_up):
+        if serve_root.parent == serve_root:
+            break
+        serve_root = serve_root.parent
+
+    rel_posix = html_file.relative_to(serve_root).as_posix()
+    return serve_root, rel_posix
 
 
 def _has_unclosed_html_comment(text: str) -> bool:
@@ -273,7 +319,10 @@ def _output_version(output_path: str) -> str:
 
 def _make_request_handler(serve_dir: str, output_path: str, live_reload: bool):
     """Build the request handler: static files, plus the reload hooks when enabled."""
-    deck_name = os.path.basename(output_path)
+    try:
+        deck_rel_path = Path(output_path).resolve().relative_to(Path(serve_dir).resolve()).as_posix()
+    except ValueError:
+        deck_rel_path = os.path.basename(output_path)
 
     class PresentationHandler(http.server.SimpleHTTPRequestHandler):
         def __init__(self, *args, **kwargs):
@@ -296,7 +345,7 @@ def _make_request_handler(serve_dir: str, output_path: str, live_reload: bool):
             path = unquote(self.path.split("?", 1)[0].split("#", 1)[0])
             if path == _VERSION_PATH:
                 return self._send_bytes(_output_version(output_path).encode("ascii"), "text/plain")
-            if path.lstrip("/") == deck_name:
+            if path.lstrip("/") == deck_rel_path:
                 try:
                     html = Path(output_path).read_bytes()
                 except OSError:
@@ -351,6 +400,8 @@ def serve(
     build_file(input_path, output_path)
     print(f"  Output: {output_path}")
 
+    serve_root, rel_posix = serve_root_for_html(output_path)
+
     # Start file watcher in background
     stop_event = threading.Event()
     watcher = threading.Thread(
@@ -360,11 +411,11 @@ def serve(
     )
     watcher.start()
 
-    handler = _make_request_handler(serve_dir, output_path, live_reload)
+    handler = _make_request_handler(str(serve_root), output_path, live_reload)
 
     try:
         with _create_http_server(port, handler) as httpd:
-            url = f"http://{_DEFAULT_HOST}:{port}/{stem}.html"
+            url = f"http://{_DEFAULT_HOST}:{port}/{quote(rel_posix, safe='/')}"
             print(f"  Serving at {url}")
             if live_reload:
                 print("  Watching for changes, the browser tab reloads on save (Ctrl+C to stop)")
