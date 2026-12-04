@@ -11,6 +11,8 @@ One line per PR for easy copy into GitHub releases.
 
 ## [Unreleased]
 
+- Support parent-relative shared assets (e.g. `../common/...`, `../../common/...`) in `colloquium serve`, `export`, `capture`, and `share-image` by serving from the shallowest ancestor directory needed for existing `../` references ([#86](https://github.com/natolambert/colloquium/pull/86))
+
 ## [0.3.1] - 2026-11-29
 
 - Add `<!-- chapter: none -->`: a section-break slide that keeps its look but starts no chapter, so single-statement and closing slides stay out of the slide picker's chapter list, the chapter bar, and `toc` blocks; `chapter_bar` with `slides: section-breaks` skips them too ([#82](https://github.com/natolambert/colloquium/pull/82))
