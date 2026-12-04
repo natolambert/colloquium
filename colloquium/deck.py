@@ -65,6 +65,7 @@ class Deck:
         chapter_bar: bool | str | dict = False,
         url: str = "",
         share_image: str | bool = False,
+        pdf: str | bool = False,
         source_dir: str = "",
     ):
         self.title = title
@@ -73,6 +74,9 @@ class Deck:
         # Share (Open Graph) image: True/"auto" for <deck>-share.png next to the
         # HTML, or an explicit path or URL.
         self.share_image = share_image
+        # Deck PDF link shown in the top-right controls: True/"auto" for
+        # <deck>.pdf next to the HTML, or an explicit path or URL.
+        self.pdf = pdf
         # Directory the deck's relative asset paths resolve against (set by parse_file).
         self.source_dir = source_dir
         self.author = author
@@ -230,6 +234,8 @@ class Deck:
             lines.append(f'url: "{self.url}"')
         if self.share_image:
             lines.append("share_image: auto" if self.share_image is True or str(self.share_image).lower() in ("auto", "true") else f'share_image: "{self.share_image}"')
+        if self.pdf:
+            lines.append("pdf: auto" if self.pdf is True or str(self.pdf).lower() in ("auto", "true") else f'pdf: "{self.pdf}"')
         if not self.chapters:
             lines.append("chapters: false")
         if self.chapter_bar == CHAPTER_BAR_DEFAULTS:
