@@ -72,7 +72,9 @@ def _serve_html_for_export(html_path: str):
     Serving the deck over HTTP preserves relative assets and lets embedded
     frames load in the same browser mode users preview locally.
     """
-    html_file = Path(html_path).resolve()
+    from colloquium.serve import serve_root_for_html
+
+    serve_root, rel_posix = serve_root_for_html(html_path)
 
     class QuietHandler(http.server.SimpleHTTPRequestHandler):
         def log_message(self, format, *args):
@@ -81,14 +83,14 @@ def _serve_html_for_export(html_path: str):
     class ExportTCPServer(socketserver.TCPServer):
         allow_reuse_address = True
 
-    handler = partial(QuietHandler, directory=str(html_file.parent))
+    handler = partial(QuietHandler, directory=str(serve_root))
 
     with ExportTCPServer(("127.0.0.1", 0), handler) as httpd:
         thread = threading.Thread(target=httpd.serve_forever, daemon=True)
         thread.start()
         try:
             host, port = httpd.server_address
-            yield f"http://{host}:{port}/{quote(html_file.name)}"
+            yield f"http://{host}:{port}/{quote(rel_posix, safe='/')}"
         finally:
             httpd.shutdown()
             thread.join(timeout=2)

@@ -149,6 +149,21 @@ The file's contents are inlined into the built HTML at build time, so the output
 
 ![A deck whose styles come from a .css file next to it](docs/custom-css.png)
 
+### Shared assets across decks
+
+Decks in a multi-talk repository can reference shared logos, figures, or stylesheets in parent directories using relative paths:
+
+```yaml
+footer:
+  left: "../../common/logos/logo.png"
+```
+
+```markdown
+![Figure](../common/figures/scaling.png)
+```
+
+`colloquium serve`, `export`, `capture`, and `share-image` automatically detect existing `../` asset references in the built HTML/CSS and serve from the shallowest ancestor directory needed so those files resolve over loopback HTTP without 404s. Decks without parent-relative references continue to serve from their own directory at `/<deck>.html`.
+
 ## Slide Structure
 
 Slides are separated by `---` on its own line. The first heading in each slide becomes the slide title:

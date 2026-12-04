@@ -1,4 +1,5 @@
 from pathlib import Path
+from urllib.parse import urljoin
 from urllib.request import urlopen
 
 from colloquium.export import _serve_html_for_export
@@ -15,6 +16,32 @@ def test_serve_html_for_export_serves_deck_over_loopback(tmp_path):
             body = response.read().decode("utf-8")
 
     assert "<title>Deck</title>" in body
+
+
+def test_serve_html_for_export_resolves_parent_relative_assets(tmp_path):
+    common_logo = tmp_path / "common" / "logo.png"
+    common_logo.parent.mkdir(parents=True)
+    common_logo.write_bytes(b"LOGO-BYTES")
+
+    year_fig = tmp_path / "2026" / "common" / "fig.png"
+    year_fig.parent.mkdir(parents=True)
+    year_fig.write_bytes(b"FIG-BYTES")
+
+    deck_dir = tmp_path / "2026" / "talk"
+    deck_dir.mkdir(parents=True)
+    html_path = deck_dir / "talk.html"
+    html_path.write_text(
+        '<!doctype html><style>.mark{background:url("../../common/logo.png")}</style>'
+        '<img src="../common/fig.png">',
+        encoding="utf-8",
+    )
+
+    with _serve_html_for_export(str(html_path)) as url:
+        assert url.endswith("/2026/talk/talk.html")
+        with urlopen(urljoin(url, "../common/fig.png"), timeout=2) as r:
+            assert r.read() == b"FIG-BYTES"
+        with urlopen(urljoin(url, "../../common/logo.png"), timeout=2) as r:
+            assert r.read() == b"LOGO-BYTES"
 
 
 def _run_fake_export(monkeypatch, tmp_path):

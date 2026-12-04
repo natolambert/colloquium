@@ -6,6 +6,7 @@ import socket
 import socketserver
 import threading
 import time
+from urllib.parse import urljoin
 from urllib.request import urlopen
 
 import pytest
@@ -24,6 +25,7 @@ from colloquium.serve import (
     _read_stable_source_snapshot,
     _render_matches_deck_structure,
     _source_text_is_stable_for_rebuild,
+    serve_root_for_html,
     PortUnavailableError,
 )
 from colloquium.parse import parse_markdown
@@ -243,6 +245,105 @@ class TestServeLiveReload:
             assert html == deck.read_text(encoding="utf-8")
             with pytest.raises(Exception):
                 urlopen(base + _VERSION_PATH)
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+    def test_parent_relative_assets_serve_from_ancestor_with_live_reload(self, tmp_path):
+        shared = tmp_path / "common" / "logo.svg"
+        shared.parent.mkdir(parents=True)
+        shared.write_text("<svg/>", encoding="utf-8")
+
+        deck_dir = tmp_path / "2026" / "talk"
+        deck_dir.mkdir(parents=True)
+        deck = deck_dir / "talk.html"
+        deck.write_text(
+            '<html><body><img src="../../common/logo.svg">'
+            '<img src="../../../../does-not-exist.png"></body></html>',
+            encoding="utf-8",
+        )
+
+        serve_root, rel_posix = serve_root_for_html(deck)
+        # Ignores non-existent ../../../../ ref and climbs only 2 levels for existing logo.svg
+        assert serve_root == tmp_path.resolve()
+        assert rel_posix == "2026/talk/talk.html"
+
+        handler = _make_request_handler(str(serve_root), str(deck), live_reload=True)
+        httpd = _create_http_server(0, handler)
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        base = f"http://127.0.0.1:{httpd.server_address[1]}"
+        try:
+            html = urlopen(f"{base}/{rel_posix}").read().decode("utf-8")
+            assert _LIVE_RELOAD_SCRIPT in html
+            assert urlopen(f"{base}/common/logo.svg").read().decode("utf-8") == "<svg/>"
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+    def test_serve_root_handles_spaces_in_quoted_urls_and_html_entities(self, tmp_path):
+        spaced = tmp_path / "common" / "my logo.png"
+        spaced.parent.mkdir(parents=True)
+        spaced.write_bytes(b"PNG1")
+        amped = tmp_path / "common" / "a&b.png"
+        amped.write_bytes(b"PNG2")
+
+        deck_dir = tmp_path / "2026" / "talk"
+        deck_dir.mkdir(parents=True)
+        deck_spaced = deck_dir / "spaced.html"
+        deck_spaced.write_text(
+            '<style>.x{background:url("../../common/my logo.png")}</style>',
+            encoding="utf-8",
+        )
+        root_spaced, rel_spaced = serve_root_for_html(deck_spaced)
+        assert root_spaced == tmp_path.resolve()
+        assert rel_spaced == "2026/talk/spaced.html"
+
+        deck_amped = deck_dir / "amped.html"
+        deck_amped.write_text(
+            '<img src="../../common/a&amp;b.png">',
+            encoding="utf-8",
+        )
+        root_amped, rel_amped = serve_root_for_html(deck_amped)
+        assert root_amped == tmp_path.resolve()
+        assert rel_amped == "2026/talk/amped.html"
+
+    def test_live_rebuild_adding_parent_asset_widens_serve_root_and_redirects(self, tmp_path):
+        shared = tmp_path / "common" / "logo.svg"
+        shared.parent.mkdir(parents=True)
+        shared.write_text("<svg>shared</svg>", encoding="utf-8")
+
+        deck_dir = tmp_path / "talk"
+        deck_dir.mkdir(parents=True)
+        deck = deck_dir / "talk.html"
+        deck.write_text("<html><body>initial</body></html>", encoding="utf-8")
+
+        handler = _make_request_handler(str(deck_dir), str(deck), live_reload=True)
+        httpd = _create_http_server(0, handler)
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        base = f"http://127.0.0.1:{httpd.server_address[1]}"
+        try:
+            # Initially served at /talk.html from deck_dir
+            with urlopen(f"{base}/talk.html") as resp:
+                assert resp.geturl() == f"{base}/talk.html"
+                assert "initial" in resp.read().decode("utf-8")
+
+            # Live rebuild adds the deck's first parent-relative asset
+            deck.write_text(
+                '<html><body><img src="../common/logo.svg"></body></html>',
+                encoding="utf-8",
+            )
+            os.utime(deck, ns=(deck.stat().st_atime_ns, deck.stat().st_mtime_ns + 10_000_000))
+
+            # Reloading the old /talk.html URL redirects to /talk/talk.html and serves ../common/logo.svg
+            with urlopen(f"{base}/talk.html") as resp:
+                final_url = resp.geturl()
+                body = resp.read().decode("utf-8")
+            assert final_url == f"{base}/talk/talk.html"
+            assert _LIVE_RELOAD_SCRIPT in body
+            with urlopen(urljoin(final_url, "../common/logo.svg")) as asset_resp:
+                assert asset_resp.read().decode("utf-8") == "<svg>shared</svg>"
         finally:
             httpd.shutdown()
             httpd.server_close()
