@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-import base64
-import functools
 import http.server
-import io
 import json
 import re
 import struct
@@ -46,8 +43,9 @@ def _make_solid_png(width: int, height: int, rgba: tuple[int, int, int, int]) ->
 
 
 def _serve_dir(directory: Path):
-    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(directory))
-    # Silence request logging during tests.
+    done = threading.Event()
+    result_box: dict = {}
+
     class QuietHandler(http.server.SimpleHTTPRequestHandler):
         def __init__(self, *args, **kwargs):
             super().__init__(*args, directory=str(directory), **kwargs)
@@ -55,10 +53,22 @@ def _serve_dir(directory: Path):
         def log_message(self, format, *args):
             pass
 
+        def do_POST(self):
+            if self.path == "/__result":
+                length = int(self.headers.get("Content-Length", "0"))
+                body = self.rfile.read(length).decode("utf-8")
+                result_box["data"] = json.loads(body)
+                self.send_response(204)
+                self.end_headers()
+                done.set()
+                return
+            self.send_response(404)
+            self.end_headers()
+
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), QuietHandler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
-    return server
+    return server, result_box, done
 
 
 # --- Unit tests ---
@@ -252,10 +262,7 @@ def test_render_current_slide_png_produces_crisp_styled_image(tmp_path):
     capture_script = """
 <script>
 window.addEventListener('load', async () => {
-    // Keep Chromium's virtual-time loop alive until async image decode + toBlob finish.
-    const keepAlive = setInterval(() => {}, 50);
-    const pre = document.createElement('pre');
-    pre.id = 'png-result';
+    let payload;
     try {
         const blob = await window.colloquium._renderCurrentSlidePng(2);
         const buf = await blob.arrayBuffer();
@@ -279,7 +286,7 @@ window.addEventListener('load', async () => {
                 crimsonPixels++;
             }
         }
-        pre.textContent = JSON.stringify({
+        payload = {
             ok: true,
             type: blob.type,
             size: bytes.length,
@@ -288,42 +295,51 @@ window.addEventListener('load', async () => {
             height: img.naturalHeight,
             bg,
             crimsonPixels,
-        });
+        };
     } catch (err) {
-        pre.textContent = JSON.stringify({ ok: false, error: String(err && err.stack || err) });
-    } finally {
-        document.body.appendChild(pre);
-        clearInterval(keepAlive);
+        payload = { ok: false, error: String(err && err.stack || err) };
     }
+    // Report back over HTTP so the test waits on real wall-clock completion
+    // of canvas.toBlob() instead of Chromium's accelerated virtual-time budget.
+    await fetch('/__result', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+    });
 });
 </script></body>"""
     (tmp_path / "demo.html").write_text(html.replace("</body>", capture_script), encoding="utf-8")
 
-    server = _serve_dir(tmp_path)
+    server, result_box, done = _serve_dir(tmp_path)
+    proc = None
     try:
         port = server.server_address[1]
         url = f"http://127.0.0.1:{port}/demo.html"
-        dom = subprocess.run(
+        proc = subprocess.Popen(
             [
                 _browser,
                 "--headless=new",
                 "--disable-gpu",
                 "--window-size=1280,720",
-                "--virtual-time-budget=8000",
-                "--dump-dom",
                 url,
             ],
-            capture_output=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
             text=True,
-            timeout=120,
-        ).stdout
+        )
+        assert done.wait(timeout=30), "PNG render script did not post result in time"
     finally:
+        if proc is not None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5)
         server.shutdown()
         server.server_close()
 
-    match = re.search(r'<pre id="png-result">(.*?)</pre>', dom, re.S)
-    assert match, "PNG render script did not run"
-    result = json.loads(match.group(1))
+    result = result_box["data"]
     assert result["ok"], result.get("error")
     assert result["type"] == "image/png"
     assert result["magic"] == [137, 80, 78, 71]

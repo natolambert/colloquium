@@ -11,6 +11,8 @@ One line per PR for easy copy into GitHub releases.
 
 ## [Unreleased]
 
+- Fixed: deflake the slide-to-PNG browser test on CI by posting the render result to the local test server over HTTP instead of relying on Chromium's accelerated `--virtual-time-budget` ([#87](https://github.com/natolambert/colloquium/pull/87))
+
 - Support parent-relative shared assets (e.g. `../common/...`, `../../common/...`) in `colloquium serve`, `export`, `capture`, and `share-image` by serving from the shallowest ancestor directory needed for existing `../` references ([#86](https://github.com/natolambert/colloquium/pull/86))
 - Add top-right **Copy slide** (renders the current slide on demand as a 2× PNG and copies it to the clipboard, with download fallback) and optional **PDF** link buttons (configured via `pdf: auto`/path frontmatter or `--colloquium-pdf` in CSS) to the left of the circular Present button when not fullscreen ([#85](https://github.com/natolambert/colloquium/pull/85))
 
