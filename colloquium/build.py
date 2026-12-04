@@ -1742,14 +1742,14 @@ _HTML_TEMPLATE = Template("""\
 $share_meta
 
 <!-- KaTeX for LaTeX math -->
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.21/dist/katex.min.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.21/dist/katex.min.css" crossorigin="anonymous">
 <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.21/dist/katex.min.js"></script>
 
 <!-- Chart.js for inline charts -->
 <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
 
 <!-- highlight.js for code syntax highlighting -->
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.11.1/build/styles/github.min.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.11.1/build/styles/github.min.css" crossorigin="anonymous">
 <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.11.1/build/highlight.min.js"></script>
 $font_link
 
@@ -1764,7 +1764,10 @@ $custom_css
 $slides_html
 </div>
 
-<button class="colloquium-present" title="Present (F)">&#9654;</button>
+<div class="colloquium-controls" data-pdf-default="$default_pdf">
+    <button class="colloquium-control colloquium-copy-slide" type="button" title="Copy slide as PNG">Copy slide</button>$pdf_button
+    <button class="colloquium-present" type="button" title="Present (F)">&#9654;</button>
+</div>
 
 <button class="colloquium-picker-trigger" title="Open slide picker">
     <span class="colloquium-picker-trigger-label">Slides</span>
@@ -1990,7 +1993,7 @@ def _build_font_link(fonts: dict | None) -> str:
     if not imports:
         return ""
     families = "&family=".join(f"{f}:wght@400;600;700" for f in imports)
-    return f'<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family={families}&display=swap">'
+    return f'<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family={families}&display=swap" crossorigin="anonymous">'
 
 
 def _build_font_css(fonts: dict | None) -> str:
@@ -2011,6 +2014,27 @@ def _build_font_css(fonts: dict | None) -> str:
 def share_image_name(stem: str) -> str:
     """Default share image filename for a deck built as ``<stem>.html``."""
     return f"{stem}-share.png"
+
+
+def pdf_name(stem: str) -> str:
+    """Default PDF filename for a deck built as ``<stem>.html``."""
+    return f"{stem}.pdf"
+
+
+def _pdf_button_html(deck: Deck, output_stem: str | None = None) -> str:
+    """Optional PDF link button in the top-right controls."""
+    pdf = deck.pdf
+    if pdf is True or (isinstance(pdf, str) and pdf.strip().lower() in ("auto", "true")):
+        href = pdf_name(output_stem or "deck")
+    elif isinstance(pdf, str) and pdf.strip() and pdf.strip().lower() not in ("false", "none"):
+        href = pdf.strip()
+    else:
+        return ""
+    escaped = html_module.escape(href, quote=True)
+    return (
+        f'\n    <a class="colloquium-control colloquium-pdf" href="{escaped}" '
+        f'target="_blank" rel="noopener" title="Open deck PDF">PDF</a>'
+    )
 
 
 def _share_meta_html(deck: Deck, output_stem: str | None = None) -> str:
@@ -2235,6 +2259,8 @@ def build_deck(deck: Deck, output_stem: str | None = None) -> str:
     return _HTML_TEMPLATE.substitute(
         title=deck.title,
         share_meta=_share_meta_html(deck, output_stem),
+        default_pdf=html_module.escape(pdf_name(output_stem or "deck"), quote=True),
+        pdf_button=_pdf_button_html(deck, output_stem),
         font_link=font_link,
         font_css=font_css,
         theme_css=theme_css,

@@ -296,6 +296,7 @@ def parse_markdown(text: str) -> Deck:
         chapter_bar=metadata.get("chapter_bar", False),
         url=str(metadata.get("url", "") or ""),
         share_image=metadata.get("share_image", False),
+        pdf=metadata.get("pdf", False),
     )
 
     # The body is the tail of the source, so the lines before it are the
