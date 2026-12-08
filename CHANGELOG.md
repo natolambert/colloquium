@@ -11,6 +11,7 @@ One line per PR for easy copy into GitHub releases.
 
 ## [Unreleased]
 
+- Show top-right **Copy slide** and **PDF** buttons on touch/mobile devices (styled to match the mobile slide picker pill) while keeping the fullscreen **Present** button and embedded-iframe controls hidden ([#88](https://github.com/natolambert/colloquium/pull/88))
 - Fixed: deflake the slide-to-PNG browser test on CI by posting the render result to the local test server over HTTP instead of relying on Chromium's accelerated `--virtual-time-budget` ([#87](https://github.com/natolambert/colloquium/pull/87))
 
 - Support parent-relative shared assets (e.g. `../common/...`, `../../common/...`) in `colloquium serve`, `export`, `capture`, and `share-image` by serving from the shallowest ancestor directory needed for existing `../` references ([#86](https://github.com/natolambert/colloquium/pull/86))

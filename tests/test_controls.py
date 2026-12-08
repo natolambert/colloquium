@@ -134,10 +134,18 @@ def test_controls_hidden_in_fullscreen_print_and_capture():
     html = build_deck(Deck(title="Plain"))
     assert ":fullscreen .colloquium-controls" in html
     assert ".colloquium-capture .colloquium-controls" in html
-    # Hidden on touch/mobile devices (coarse pointer, no hover)
-    mobile_section = html.split("@media (hover: none) and (pointer: coarse)", 1)[1].split("}", 1)[0]
-    assert ".colloquium-controls" in mobile_section
-    assert "display: none !important" in mobile_section
+    # On touch/mobile devices (coarse pointer, no hover): hide the fullscreen
+    # Present button (and embedded iframe controls), while keeping Copy slide
+    # and PDF visible at full opacity in the top-right.
+    mobile_section = html.split("@media (hover: none) and (pointer: coarse)", 1)[1].split("/* =====", 1)[0]
+    hide_rule = mobile_section.split("}", 1)[0]
+    assert ".colloquium-present" in hide_rule
+    assert "body.colloquium-embedded .colloquium-controls" in hide_rule
+    assert "display: none !important" in hide_rule
+    # Top-level .colloquium-controls stays visible for Copy slide / PDF
+    assert "\n    .colloquium-controls," not in hide_rule
+    assert ".colloquium-control {" in mobile_section
+    assert "opacity: 1;" in mobile_section
     # Hidden inside @media print block
     print_section = html.split("@media print", 1)[1]
     assert ".colloquium-controls" in print_section
