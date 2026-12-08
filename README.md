@@ -2,7 +2,7 @@
 
 Markdown-based slide creation tool for research talks. Git-friendly, AI-drivable, single-file HTML output.
 
-**[Docs](https://natolambert.github.io/colloquium/)** · **Core Examples ([RLHF Book Course](https://rlhfbook.com/course), [Talks](https://natolambert.com/slides))** · **[PyPI](https://pypi.org/project/colloquium/)**
+**[Docs](https://natolambert.github.io/colloquium/)** · **Core Examples ([RLHF Book Course](https://rlhfbook.com/course), [Nathan's Talks](https://natolambert.com/slides))** · **[PyPI](https://pypi.org/project/colloquium/)**
 
 ## Install
 
