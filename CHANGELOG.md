@@ -11,6 +11,7 @@ One line per PR for easy copy into GitHub releases.
 
 ## [Unreleased]
 
+- Docs: add [natolambert.com/slides](https://natolambert.com/slides) alongside the RLHF Book Course in the Core Examples links at the top of `README.md` ([#89](https://github.com/natolambert/colloquium/pull/89))
 - Show top-right **Copy slide** and **PDF** buttons on touch/mobile devices (styled to match the mobile slide picker pill) while keeping the fullscreen **Present** button and embedded-iframe controls hidden ([#88](https://github.com/natolambert/colloquium/pull/88))
 - Fixed: deflake the slide-to-PNG browser test on CI by posting the render result to the local test server over HTTP instead of relying on Chromium's accelerated `--virtual-time-budget` ([#87](https://github.com/natolambert/colloquium/pull/87))
 
